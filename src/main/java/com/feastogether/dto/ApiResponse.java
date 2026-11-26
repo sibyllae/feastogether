@@ -2,133 +2,71 @@ package com.feastogether.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
 /**
  * 饗賓 API 通用回應。
- * 對應 Go 版 client.Response struct。
  */
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class ApiResponse {
+public record ApiResponse(
+        @JsonProperty("statusCode") int statusCode,
+        @JsonProperty("timestamp") String timestamp,
+        @JsonProperty("message") String message,
+        @JsonProperty("result") Result result,
+        @JsonProperty("path") String path
+) {
 
-    @JsonProperty("statusCode")
-    private int statusCode;
+    public static final int SUCCESS_STATUS_CODE = 1000;
 
-    @JsonProperty("timestamp")
-    private String timestamp;
-
-    @JsonProperty("message")
-    private String message;
-
-    @JsonProperty("result")
-    private Result result;
-
-    @JsonProperty("path")
-    private String path;
-
-    /** 判斷 API 是否成功（statusCode == 1000） */
+    /**
+     * 判斷 API 回應是否成功。
+     */
     public boolean isSuccess() {
-        return statusCode == 1000;
+        return statusCode == SUCCESS_STATUS_CODE;
     }
 
-    @Data
-    @NoArgsConstructor
-    @AllArgsConstructor
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public static class Result {
-
-        // login 回應
-        @JsonProperty("_ACT")
-        private String act;
-
-        @JsonProperty("_P")
-        private String p;
-
-        @JsonProperty("customerLoginResp")
-        private CustomerLoginResp customerLoginResp;
-
-        // saveSeats 回應
-        @JsonProperty("expirationTime")
-        private String expirationTime;
-
-        // booking 回應
-        @JsonProperty("bookingId")
-        private String bookingId;
-
-        @JsonProperty("bookingState")
-        private String bookingState;
-
-        @JsonProperty("brandName")
-        private String brandName;
-
-        @JsonProperty("expireTime")
-        private String expireTime;
-
-        @JsonProperty("mealDate")
-        private String mealDate;
-
-        @JsonProperty("mealPeriod")
-        private String mealPeriod;
-
-        @JsonProperty("mealTime")
-        private String mealTime;
-
-        @JsonProperty("paymentState")
-        private String paymentState;
-
-        @JsonProperty("storeName")
-        private String storeName;
-
-        // error
-        @JsonProperty("msg")
-        private String msg;
+    /**
+     * 取得錯誤訊息，若無明確訊息則回傳預設描述。
+     */
+    public String errorMessage() {
+        if (result != null && result.msg() != null && !result.msg().isBlank()) {
+            return result.msg();
+        }
+        return message != null && !message.isBlank() ? message : "未知錯誤";
     }
 
-    @Data
-    @NoArgsConstructor
-    @AllArgsConstructor
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public static class CustomerLoginResp {
+    public record Result(
+            @JsonProperty("_ACT") String act,
+            @JsonProperty("_P") String p,
+            @JsonProperty("customerLoginResp") CustomerLoginResp customerLoginResp,
+            @JsonProperty("expirationTime") String expirationTime,
+            @JsonProperty("bookingId") String bookingId,
+            @JsonProperty("bookingState") String bookingState,
+            @JsonProperty("brandName") String brandName,
+            @JsonProperty("expireTime") String expireTime,
+            @JsonProperty("mealDate") String mealDate,
+            @JsonProperty("mealPeriod") String mealPeriod,
+            @JsonProperty("mealTime") String mealTime,
+            @JsonProperty("paymentState") String paymentState,
+            @JsonProperty("storeName") String storeName,
+            @JsonProperty("msg") String msg
+    ) {
+    }
 
-        @JsonProperty("address")
-        private String address;
-
-        @JsonProperty("area")
-        private String area;
-
-        @JsonProperty("birthDay")
-        private String birthDay;
-
-        @JsonProperty("birthMonth")
-        private String birthMonth;
-
-        @JsonProperty("birthYear")
-        private String birthYear;
-
-        @JsonProperty("city")
-        private String city;
-
-        @JsonProperty("email")
-        private String email;
-
-        @JsonProperty("gender")
-        private String gender;
-
-        @JsonProperty("memberShip")
-        private String memberShip;
-
-        @JsonProperty("name")
-        private String name;
-
-        @JsonProperty("phoneNumber")
-        private String phoneNumber;
-
-        @JsonProperty("token")
-        private String token;
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record CustomerLoginResp(
+            @JsonProperty("address") String address,
+            @JsonProperty("area") String area,
+            @JsonProperty("birthDay") String birthDay,
+            @JsonProperty("birthMonth") String birthMonth,
+            @JsonProperty("birthYear") String birthYear,
+            @JsonProperty("city") String city,
+            @JsonProperty("email") String email,
+            @JsonProperty("gender") String gender,
+            @JsonProperty("memberShip") String memberShip,
+            @JsonProperty("name") String name,
+            @JsonProperty("phoneNumber") String phoneNumber,
+            @JsonProperty("token") String token
+    ) {
     }
 }

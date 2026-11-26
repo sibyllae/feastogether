@@ -1,257 +1,227 @@
 package com.feastogether.service;
 
 import com.feastogether.config.FeastogetherProperties;
-import com.feastogether.dto.*;
+import com.feastogether.dto.ApiResponse;
+import com.feastogether.dto.BookingRequest;
+import com.feastogether.dto.LoginRequest;
+import com.feastogether.dto.SaveSeatsRequest;
+import com.feastogether.dto.SvgResponse;
+import com.feastogether.exception.FeastogetherApiException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * 饗賓餐旅 API 客戶端。
- * 對應 Go 版 client/booking_handler.go + fetch/fetch_handler.go。
- * 使用 Spring RestClient（Spring 6.1+）取代 Go 的 net/http。
+ * 饗賓餐旅 API 客戶端，封裝登入、取得驗證碼、鎖定座位與確認訂位請求。
  */
 @Slf4j
 @Service
 public class FeastogetherApiClient {
 
-    private final FeastogetherProperties props;
+    private static final int CHARGE_SEQ_ADULT = 201;
+    private static final int CHARGE_SEQ_CHILD = 202;
+
+    private static final String HEADER_ACT = "act";
+    private static final String HEADER_AUTHORITY = "authority";
+    private static final String HEADER_SEC_CH_UA = "sec-ch-ua";
+    private static final String HEADER_SEC_CH_UA_MOBILE = "sec-ch-ua-mobile";
+    private static final String HEADER_SEC_CH_UA_PLATFORM = "sec-ch-ua-platform";
+    private static final String HEADER_SEC_FETCH_DEST = "sec-fetch-dest";
+    private static final String HEADER_SEC_FETCH_MODE = "sec-fetch-mode";
+    private static final String HEADER_SEC_FETCH_SITE = "sec-fetch-site";
+
+    private static final String AUTHORITY_VALUE = "www.feastogether.com.tw";
+    private static final String ORIGIN_VALUE = "https://www.feastogether.com.tw";
+    private static final String REFERER_VALUE = "https://www.feastogether.com.tw/booking/Inparadise/search";
+    private static final String USER_AGENT_VALUE =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36";
+
+    private final FeastogetherProperties properties;
     private final MealSeqMapper mealSeqMapper;
     private final RestClient restClient;
 
-    public FeastogetherApiClient(FeastogetherProperties props, MealSeqMapper mealSeqMapper) {
-        this.props = props;
+    public FeastogetherApiClient(
+            FeastogetherProperties properties,
+            MealSeqMapper mealSeqMapper,
+            RestClient.Builder restClientBuilder
+    ) {
+        this.properties = properties;
         this.mealSeqMapper = mealSeqMapper;
-        this.restClient = RestClient.builder()
+        this.restClient = restClientBuilder
                 .defaultHeaders(this::addCommonHeaders)
                 .build();
     }
 
     /**
-     * 登入取得 JWT Token。
-     * 對應 Go 版 client.GetToken()。
+     * 登入並取得 JWT Token。
      *
-     * @return JWT Token，失敗回傳 null
+     * @return JWT Token
+     * @throws FeastogetherApiException 當登入失敗或回應缺少 Token 時拋出
      */
     public String getToken() {
-        var request = LoginRequest.builder()
-                .account(props.getUser().getAccount())
-                .password(props.getUser().getPassword())
-                .build();
+        var user = properties.user();
+        LoginRequest request = LoginRequest.of(user.account(), user.password());
 
-        try {
-            ApiResponse response = restClient.post()
-                    .uri(props.getApi().getLogin())
-                    .headers(h -> addActHeader(h))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(request)
-                    .retrieve()
-                    .body(ApiResponse.class);
-
-            if (response != null && response.isSuccess()) {
-                String token = response.getResult().getCustomerLoginResp().getToken();
-                log.info("登入成功，取得 Token");
-                return token;
-            } else {
-                String msg = response != null && response.getResult() != null
-                        ? response.getResult().getMsg() : "未知錯誤";
-                log.error("登入失敗: {}", msg);
-                return null;
-            }
-        } catch (Exception e) {
-            log.error("登入請求失敗: {}", e.getMessage(), e);
-            return null;
+        ApiResponse response = post(properties.api().login(), request, null, ApiResponse.class);
+        if (!response.isSuccess()) {
+            throw new FeastogetherApiException("登入失敗: " + response.errorMessage());
         }
+
+        if (response.result() == null
+                || response.result().customerLoginResp() == null
+                || !StringUtils.hasText(response.result().customerLoginResp().token())) {
+            throw new FeastogetherApiException("登入成功但未回傳有效 Token");
+        }
+
+        log.info("登入成功，已取得 Token");
+        return response.result().customerLoginResp().token();
     }
 
     /**
-     * 取得 SVG 驗證碼。
-     * 對應 Go 版 client.GetSVG()。
+     * 取得 SVG 驗證碼與後端驗證序號。
      *
      * @param token JWT Token
-     * @return SvgResponse，失敗回傳 null
+     * @return SVG 驗證碼回應
+     * @throws FeastogetherApiException 當取得驗證碼失敗時拋出
      */
     public SvgResponse getSvg(String token) {
-        Map<String, String> body = Map.of("brandId", props.getParams().getBrandId());
+        Map<String, String> body = Map.of("brandId", properties.params().brandId());
 
-        try {
-            SvgResponse response = restClient.post()
-                    .uri(props.getApi().getSvg())
-                    .headers(h -> {
-                        addActHeader(h);
-                        addAuthHeader(h, token);
-                    })
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(SvgResponse.class);
-
-            if (response != null && response.isSuccess()) {
-                log.info("取得驗證碼成功");
-                return response;
-            } else {
-                log.error("取得驗證碼失敗: {}", response);
-                return null;
-            }
-        } catch (Exception e) {
-            log.error("取得驗證碼請求失敗: {}", e.getMessage(), e);
-            return null;
+        SvgResponse response = post(properties.api().svg(), body, token, SvgResponse.class);
+        if (!response.isSuccess() || response.result() == null) {
+            throw new FeastogetherApiException("取得驗證碼失敗: " + response.message());
         }
+
+        log.info("取得驗證碼成功");
+        return response;
     }
 
     /**
      * 鎖定座位（訂位第一步）。
-     * 對應 Go 版 client.GetSaveSeats()。
      *
      * @param token     JWT Token
-     * @param svgCode   GetSVG 回傳的後端驗證序號
-     * @param verifyStr 使用者肉眼輸入的驗證碼
-     * @return expirationTime，失敗回傳 null
+     * @param svgCode   後端驗證序號
+     * @param verifyStr 使用者輸入的驗證碼
+     * @return 座位保留過期時間
+     * @throws FeastogetherApiException 當鎖定座位失敗時拋出
      */
     public String saveSeats(String token, String svgCode, String verifyStr) {
-        var restaurant = props.getRestaurant();
+        var restaurant = properties.restaurant();
+        SaveSeatsRequest request = new SaveSeatsRequest(
+                restaurant.storeId(),
+                restaurant.peopleCount(),
+                restaurant.mealPeriod(),
+                mealSeqMapper.getSeq(restaurant.mealTime()),
+                restaurant.mealDate(),
+                restaurant.mealTime(),
+                properties.params().zked(),
+                svgCode,
+                verifyStr
+        );
 
-        var request = SaveSeatsRequest.builder()
-                .storeId(restaurant.getStoreId())
-                .peopleCount(restaurant.getPeopleCount())
-                .mealPeriod(restaurant.getMealPeriod())
-                .mealDate(restaurant.getMealDate())
-                .mealTime(restaurant.getMealTime())
-                .mealSeq(mealSeqMapper.getSeq(restaurant.getMealTime()))
-                .zked(props.getParams().getZked())
-                .svgCode(svgCode)
-                .scgVerifyStr(verifyStr)
-                .build();
-
-        try {
-            ApiResponse response = restClient.post()
-                    .uri(props.getApi().getSaveSeats())
-                    .headers(h -> {
-                        addActHeader(h);
-                        addAuthHeader(h, token);
-                    })
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(request)
-                    .retrieve()
-                    .body(ApiResponse.class);
-
-            if (response != null && response.isSuccess()) {
-                String expTime = response.getResult().getExpirationTime();
-                log.info("鎖定座位成功，過期時間: {}", expTime);
-                return expTime;
-            } else {
-                String msg = response != null && response.getResult() != null
-                        ? response.getResult().getMsg() : "未知錯誤";
-                log.error("鎖定座位失敗: {}", msg);
-                return null;
-            }
-        } catch (Exception e) {
-            log.error("鎖定座位請求失敗: {}", e.getMessage(), e);
-            return null;
+        ApiResponse response = post(properties.api().saveSeats(), request, token, ApiResponse.class);
+        if (!response.isSuccess()) {
+            throw new FeastogetherApiException("鎖定座位失敗: " + response.errorMessage());
         }
+
+        String expirationTime = response.result() != null ? response.result().expirationTime() : null;
+        if (!StringUtils.hasText(expirationTime)) {
+            throw new FeastogetherApiException("鎖定座位成功但未回傳過期時間");
+        }
+
+        log.info("鎖定座位成功，過期時間: {}", expirationTime);
+        return expirationTime;
     }
 
     /**
      * 確認訂位（訂位第二步）。
-     * 對應 Go 版 client.SaveBooking()。
      *
      * @param token JWT Token
-     * @return 訂位確認訊息，失敗回傳 null
+     * @return 訂位確認訊息
+     * @throws FeastogetherApiException 當確認訂位失敗時拋出
      */
     public String saveBooking(String token) {
-        var restaurant = props.getRestaurant();
+        var restaurant = properties.restaurant();
+        var params = properties.params();
 
-        var request = BookingRequest.builder()
-                .storeId(restaurant.getStoreId())
-                .mealPeriod(restaurant.getMealPeriod())
-                .mealDate(restaurant.getMealDate())
-                .mealTime(restaurant.getMealTime())
-                .mealSeq(mealSeqMapper.getSeq(restaurant.getMealTime()))
-                .adult(restaurant.getPeopleCount())
-                .chargeList(List.of(
-                        // 大人
-                        BookingRequest.ChargeItem.builder()
-                                .seq(201)
-                                .count(restaurant.getPeopleCount())
-                                .build(),
-                        // 小孩
-                        BookingRequest.ChargeItem.builder()
-                                .seq(202)
-                                .count(0)
-                                .build()
-                ))
-                .storeCode(props.getParams().getStoreCode())
-                .yuuu(props.getParams().getYuuu())
-                .build();
+        BookingRequest request = BookingRequest.of(
+                restaurant.storeId(),
+                restaurant.mealDate(),
+                mealSeqMapper.getSeq(restaurant.mealTime()),
+                restaurant.mealTime(),
+                restaurant.mealPeriod(),
+                restaurant.peopleCount(),
+                List.of(
+                        new BookingRequest.ChargeItem(CHARGE_SEQ_ADULT, restaurant.peopleCount()),
+                        new BookingRequest.ChargeItem(CHARGE_SEQ_CHILD, 0)
+                ),
+                params.storeCode(),
+                params.yuuu()
+        );
 
+        ApiResponse response = post(properties.api().booking(), request, token, ApiResponse.class);
+        if (!response.isSuccess()) {
+            throw new FeastogetherApiException("確認訂位失敗: " + response.errorMessage());
+        }
+
+        log.info("訂位成功: {}", response.message());
+        return response.message();
+    }
+
+    private <T> T post(String uri, Object body, String token, Class<T> responseType) {
         try {
-            ApiResponse response = restClient.post()
-                    .uri(props.getApi().getBooking())
-                    .headers(h -> {
-                        addActHeader(h);
-                        addAuthHeader(h, token);
+            T response = restClient.post()
+                    .uri(uri)
+                    .headers(headers -> {
+                        addUserHeaders(headers);
+                        if (StringUtils.hasText(token)) {
+                            headers.setBearerAuth(token);
+                        }
                     })
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(request)
+                    .body(body)
                     .retrieve()
-                    .body(ApiResponse.class);
+                    .body(responseType);
 
-            if (response != null && response.isSuccess()) {
-                log.info("訂位成功: {}", response.getMessage());
-                return response.getMessage();
-            } else {
-                String msg = response != null && response.getResult() != null
-                        ? response.getResult().getMsg() : "未知錯誤";
-                log.error("訂位失敗: {}", msg);
-                return null;
+            if (response == null) {
+                throw new FeastogetherApiException("API 回應內容為空: " + uri);
             }
-        } catch (Exception e) {
-            log.error("訂位請求失敗: {}", e.getMessage(), e);
-            return null;
+            return response;
+        } catch (RestClientException ex) {
+            throw new FeastogetherApiException("呼叫 API 失敗 (" + uri + "): " + ex.getMessage(), ex);
         }
     }
 
-    // ===== Private: Header 偽裝 =====
-
-    /**
-     * 通用 Header（所有請求共用）。
-     * 對應 Go 版 fetch.addHeader() 中的固定部分。
-     */
     private void addCommonHeaders(HttpHeaders headers) {
-        headers.set("authority", "www.feastogether.com.tw");
-        headers.set("accept-language", "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7");
-        headers.set("cache-control", "no-cache");
-        headers.set("origin", "https://www.feastogether.com.tw");
-        headers.set("pragma", "no-cache");
-        headers.set("referer", "https://www.feastogether.com.tw/booking/Inparadise/search");
-        headers.set("sec-ch-ua", "\"Google Chrome\";v=\"111\", \"Not(A:Brand\";v=\"8\", \"Chromium\";v=\"111\"");
-        headers.set("sec-ch-ua-mobile", "?0");
-        headers.set("sec-ch-ua-platform", "\"macOS\"");
-        headers.set("sec-fetch-dest", "empty");
-        headers.set("sec-fetch-mode", "cors");
-        headers.set("sec-fetch-site", "same-origin");
-        headers.set("user-agent",
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36");
+        headers.set(HEADER_AUTHORITY, AUTHORITY_VALUE);
+        headers.set(HttpHeaders.ACCEPT_LANGUAGE, "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7");
+        headers.set(HttpHeaders.CACHE_CONTROL, "no-cache");
+        headers.set(HttpHeaders.ORIGIN, ORIGIN_VALUE);
+        headers.set(HttpHeaders.PRAGMA, "no-cache");
+        headers.set(HttpHeaders.REFERER, REFERER_VALUE);
+        headers.set(HEADER_SEC_CH_UA, "\"Google Chrome\";v=\"111\", \"Not(A:Brand\";v=\"8\", \"Chromium\";v=\"111\"");
+        headers.set(HEADER_SEC_CH_UA_MOBILE, "?0");
+        headers.set(HEADER_SEC_CH_UA_PLATFORM, "\"macOS\"");
+        headers.set(HEADER_SEC_FETCH_DEST, "empty");
+        headers.set(HEADER_SEC_FETCH_MODE, "cors");
+        headers.set(HEADER_SEC_FETCH_SITE, "same-origin");
+        headers.set(HttpHeaders.USER_AGENT, USER_AGENT_VALUE);
         headers.setAccept(List.of(MediaType.APPLICATION_JSON));
     }
 
-    /** 加入 act header 與 Cookie（GA cookies）。 */
-    private void addActHeader(HttpHeaders headers) {
-        var user = props.getUser();
-        headers.set("act", user.getAccount());
-        headers.set("Cookie", String.format("_ga=%s; _ga_9PQXQP3QD6=%s",
-                user.getGa(), user.getGa9pqxqp3qd6()));
-    }
-
-    /** 加入 Authorization Bearer Token。 */
-    private void addAuthHeader(HttpHeaders headers, String token) {
-        if (token != null && !token.isEmpty()) {
-            headers.set("authorization", "Bearer " + token);
+    private void addUserHeaders(HttpHeaders headers) {
+        var user = properties.user();
+        if (StringUtils.hasText(user.account())) {
+            headers.set(HEADER_ACT, user.account());
         }
+        headers.set(HttpHeaders.COOKIE, String.format("_ga=%s; _ga_9PQXQP3QD6=%s",
+                user.ga(), user.ga9pqxqp3qd6()));
     }
 }

@@ -5,8 +5,7 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 
 /**
- * mealTime → mealSeq 對照。
- * 對應 Go 版 client.MealSeqMap。
+ * 負責將用餐時間字串對應為饗賓 API 所需的 {@code mealSeq} 編號。
  */
 @Component
 public class MealSeqMapper {
@@ -21,17 +20,16 @@ public class MealSeqMapper {
     );
 
     /**
-     * 根據用餐時間取得對應的 mealSeq。
+     * 根據用餐時間取得對應的 {@code mealSeq}。
      *
-     * @param mealTime 用餐時間，例如 "11:30"
-     * @return mealSeq 值
-     * @throws IllegalArgumentException 若 mealTime 不在對照表中
+     * @param mealTime 用餐時間，例如 {@code "11:30"}
+     * @return 對應的 {@code mealSeq} 編號
+     * @throws IllegalArgumentException 若 {@code mealTime} 為 {@code null} 或不在對照表中
      */
     public int getSeq(String mealTime) {
-        Integer seq = MEAL_SEQ_MAP.get(mealTime);
-        if (seq == null) {
+        if (mealTime == null || !MEAL_SEQ_MAP.containsKey(mealTime)) {
             throw new IllegalArgumentException("不支援的用餐時間: " + mealTime);
         }
-        return seq;
+        return MEAL_SEQ_MAP.get(mealTime);
     }
 }

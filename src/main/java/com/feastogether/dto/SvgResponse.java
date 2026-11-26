@@ -2,47 +2,29 @@ package com.feastogether.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
 /**
  * SVG 驗證碼回應。
- * 對應 Go 版 client.SvgResponse struct。
  */
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class SvgResponse {
+public record SvgResponse(
+        @JsonProperty("statusCode") int statusCode,
+        @JsonProperty("timestamp") String timestamp,
+        @JsonProperty("message") String message,
+        @JsonProperty("result") SvgResult result
+) {
 
-    @JsonProperty("statusCode")
-    private int statusCode;
-
-    @JsonProperty("timestamp")
-    private String timestamp;
-
-    @JsonProperty("message")
-    private String message;
-
-    @JsonProperty("result")
-    private SvgResult result;
-
-    /** 判斷 API 是否成功（statusCode == 1000） */
+    /**
+     * 判斷 API 回應是否成功。
+     */
     public boolean isSuccess() {
-        return statusCode == 1000;
+        return statusCode == ApiResponse.SUCCESS_STATUS_CODE;
     }
 
-    @Data
-    @NoArgsConstructor
-    @AllArgsConstructor
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public static class SvgResult {
-
-        @JsonProperty("code")
-        private String code;
-
-        @JsonProperty("svg")
-        private String svg;
+    public record SvgResult(
+            @JsonProperty("code") String code,
+            @JsonProperty("svg") String svg
+    ) {
     }
 }

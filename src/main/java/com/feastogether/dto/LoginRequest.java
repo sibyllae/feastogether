@@ -1,28 +1,17 @@
 package com.feastogether.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
 /**
  * 登入請求。
- * 對應 Go 版 client.Login struct。
  */
-@Data
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class LoginRequest {
+public record LoginRequest(
+        @JsonProperty("act") String account,
+        @JsonProperty("pwd") String password,
+        @JsonProperty("memberAccessToken") String memberAccessToken
+) {
 
-    @JsonProperty("act")
-    private String account;
-
-    @JsonProperty("pwd")
-    private String password;
-
-    @JsonProperty("memberAccessToken")
-    @Builder.Default
-    private String memberAccessToken = "";
+    public static LoginRequest of(String account, String password) {
+        return new LoginRequest(account, password, "");
+    }
 }
